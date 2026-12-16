@@ -347,6 +347,8 @@ Create `.acidtest.json` in your skill directory:
 }
 ```
 
+`ignore.files` globs are relative to the scanned directory; a pattern without a slash (like `*.min.js`) matches at any depth. `node_modules`, `dist`, `build`, `vendor`, tests, fixtures and minified files are always skipped.
+
 CLI flags override config file settings.
 
 ## Scoring

@@ -3,7 +3,9 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { scanSkill } from "./scanner.js";
+import { scanSkill, anchorIgnoreGlobs } from "./scanner.js";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 import { fileURLToPath } from "url";
 import { dirname } from "path";
@@ -151,5 +153,81 @@ describe("scanSkill", () => {
     expect(result.permissions.bins).toEqual([]);
     expect(result.permissions.env).toEqual([]);
     expect(result.permissions.tools).toEqual([]);
+  });
+});
+
+describe("ignore.files (.acidtest.json)", () => {
+  const EVAL_CODE = `export function run(x: string) {\n  return eval(x);\n}\n`;
+
+  function makeSkill(files: Record<string, string>, ignoreFiles: string[]): string {
+    const dir = mkdtempSync(join(tmpdir(), "acidtest-ignore-"));
+    const all: Record<string, string> = {
+      "SKILL.md": "---\nname: ignore-files-fixture\ndescription: test fixture\n---\n\n# Fixture\n",
+      ".acidtest.json": JSON.stringify({ ignore: { files: ignoreFiles } }),
+      ...files,
+    };
+    for (const [rel, content] of Object.entries(all)) {
+      mkdirSync(dirname(join(dir, rel)), { recursive: true });
+      writeFileSync(join(dir, rel), content);
+    }
+    return dir;
+  }
+
+  const findingsIn = (findings: { file?: string }[], name: string) =>
+    findings.filter((f) => (f.file || "").includes(name));
+
+  it("skips files matched by a relative path glob, still scans the rest", async () => {
+    const dir = makeSkill(
+      { "generated/evil.ts": EVAL_CODE, "src/kept.ts": EVAL_CODE },
+      ["generated/**"],
+    );
+    try {
+      const result = await scanSkill(dir);
+      expect(findingsIn(result.findings, "evil.ts")).toHaveLength(0);
+      // Control: the same code outside the ignored path is still flagged,
+      // so a zero above means "ignored", not "scanner found nothing".
+      expect(findingsIn(result.findings, "kept.ts").length).toBeGreaterThan(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("treats a pattern without a slash as matching at any depth", async () => {
+    const dir = makeSkill(
+      { "lib/deep/api.gen.ts": EVAL_CODE, "lib/kept.ts": EVAL_CODE },
+      ["*.gen.ts"],
+    );
+    try {
+      const result = await scanSkill(dir);
+      expect(findingsIn(result.findings, "api.gen.ts")).toHaveLength(0);
+      expect(findingsIn(result.findings, "kept.ts").length).toBeGreaterThan(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reads .acidtest.json when scanning a SKILL.md path directly", async () => {
+    const dir = makeSkill(
+      { "generated/evil.ts": EVAL_CODE, "src/kept.ts": EVAL_CODE },
+      ["generated/**"],
+    );
+    try {
+      const result = await scanSkill(join(dir, "SKILL.md"));
+      expect(findingsIn(result.findings, "evil.ts")).toHaveLength(0);
+      expect(findingsIn(result.findings, "kept.ts").length).toBeGreaterThan(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("anchorIgnoreGlobs", () => {
+  it("anchors globs to the skill directory", () => {
+    expect(anchorIgnoreGlobs("/s", ["vendor/**", "./out/**", "*.min.js", " ", "**/x.ts"])).toEqual([
+      join("/s", "vendor/**"),
+      join("/s", "out/**"),
+      join("/s", "**/*.min.js"),
+      join("/s", "**/x.ts"),
+    ]);
   });
 });
