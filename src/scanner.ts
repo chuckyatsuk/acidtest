@@ -33,12 +33,13 @@ export async function scanSkill(skillPath: string, showProgress: boolean = false
     spinner = ora('Loading skill...').start();
   }
 
-  // Load the skill
-  const skill = await loadSkill(skillPath);
-
-  // Load configuration
-  const userConfig = loadConfig(skillPath);
+  // Load configuration from the skill directory (not the file, when a
+  // SKILL.md / manifest path is given), then load the skill honoring
+  // ignore.files.
+  const userConfig = loadConfig(resolveSkillDir(skillPath));
   const config = mergeConfig(userConfig);
+
+  const skill = await loadSkill(skillPath, config.ignore?.files ?? []);
 
   // v2 runs two layers: injection (tool descriptions / manifests / markdown)
   // and code (regex + TS/JS AST). Permissions, cross-reference, and dataflow
@@ -108,37 +109,41 @@ export async function scanSkill(skillPath: string, showProgress: boolean = false
  * Also supports MCP server manifests (mcp.json, server.json, package.json)
  * If no manifest found, creates minimal Skill object for code-only scanning
  */
-async function loadSkill(skillPath: string): Promise<Skill> {
-  let skillDir: string;
-
-  // Determine if path is a directory or file
+function resolveSkillDir(skillPath: string): string {
   if (existsSync(skillPath) && statSync(skillPath).isDirectory()) {
-    skillDir = skillPath;
-  } else if (
+    return skillPath;
+  }
+  if (
     basename(skillPath) === "SKILL.md" ||
     basename(skillPath).endsWith(".json")
   ) {
-    skillDir = dirname(skillPath);
-  } else {
-    throw new Error(
-      "Path must be a skill/MCP directory or SKILL.md/manifest file",
-    );
+    return dirname(skillPath);
   }
+  throw new Error(
+    "Path must be a skill/MCP directory or SKILL.md/manifest file",
+  );
+}
+
+async function loadSkill(
+  skillPath: string,
+  ignoreFiles: string[] = [],
+): Promise<Skill> {
+  const skillDir = resolveSkillDir(skillPath);
 
   // Try to load as SKILL.md first (AgentSkills format)
   const skillMdPath = join(skillDir, "SKILL.md");
   if (existsSync(skillMdPath)) {
-    return await loadAgentSkill(skillDir, skillMdPath);
+    return await loadAgentSkill(skillDir, skillMdPath, ignoreFiles);
   }
 
   // Try to detect MCP manifest
   const mcpManifestPath = detectMCPManifest(skillDir);
   if (mcpManifestPath) {
-    return await loadMCPServer(skillDir, mcpManifestPath);
+    return await loadMCPServer(skillDir, mcpManifestPath, ignoreFiles);
   }
 
   // No manifest found - create minimal Skill object for code-only scanning
-  return await loadGenericCode(skillDir);
+  return await loadGenericCode(skillDir, ignoreFiles);
 }
 
 /**
@@ -147,6 +152,7 @@ async function loadSkill(skillPath: string): Promise<Skill> {
 async function loadAgentSkill(
   skillDir: string,
   skillMdPath: string,
+  ignoreFiles: string[] = [],
 ): Promise<Skill> {
   // Read and parse SKILL.md
   const skillContent = readFileSync(skillMdPath, "utf-8");
@@ -160,7 +166,7 @@ async function loadAgentSkill(
   const skillName = metadata.name || basename(skillDir) || "unknown-skill";
 
   // Find all code files (.ts, .js, .mjs, .cjs)
-  const codeFiles = await findCodeFiles(skillDir);
+  const codeFiles = await findCodeFiles(skillDir, ignoreFiles);
 
   return {
     name: skillName,
@@ -179,6 +185,7 @@ async function loadAgentSkill(
 async function loadMCPServer(
   skillDir: string,
   manifestPath: string,
+  ignoreFiles: string[] = [],
 ): Promise<Skill> {
   const manifest = parseMCPManifest(manifestPath);
 
@@ -190,7 +197,7 @@ async function loadMCPServer(
     manifest.metadata.name || basename(skillDir) || "unknown-mcp-server";
 
   // Find all code files
-  const codeFiles = await findCodeFiles(skillDir);
+  const codeFiles = await findCodeFiles(skillDir, ignoreFiles);
 
   return {
     name: serverName,
@@ -207,12 +214,15 @@ async function loadMCPServer(
  * Load generic code directory without manifest
  * Creates minimal Skill object to enable code-only scanning
  */
-async function loadGenericCode(skillDir: string): Promise<Skill> {
+async function loadGenericCode(
+  skillDir: string,
+  ignoreFiles: string[] = [],
+): Promise<Skill> {
   // Use directory name as skill name
   const skillName = basename(skillDir) || "unknown-code";
 
   // Find all code files
-  const codeFiles = await findCodeFiles(skillDir);
+  const codeFiles = await findCodeFiles(skillDir, ignoreFiles);
 
   // Check for README.md to use as markdown content (optional)
   let markdownContent = "";
@@ -270,8 +280,28 @@ function normalizePermissions(metadata: any): {
 /**
  * Find all code files in skill directory
  */
-async function findCodeFiles(skillDir: string): Promise<CodeFile[]> {
+/**
+ * Turn .acidtest.json ignore.files globs into absolute globs under skillDir.
+ * Paths are relative to the scanned directory; a pattern with no slash
+ * matches at any depth (gitignore convention), so "*.min.js" covers
+ * nested files too.
+ */
+export function anchorIgnoreGlobs(skillDir: string, globs: string[]): string[] {
+  return globs
+    .map((g) => g.trim())
+    .filter((g) => g.length > 0)
+    .map((g) => {
+      const rel = g.replace(/^\.?\//, "");
+      return join(skillDir, rel.includes("/") ? rel : `**/${rel}`);
+    });
+}
+
+async function findCodeFiles(
+  skillDir: string,
+  ignoreFiles: string[] = [],
+): Promise<CodeFile[]> {
   const codeFiles: CodeFile[] = [];
+  const userIgnores = anchorIgnoreGlobs(skillDir, ignoreFiles);
 
   // Search for .ts, .js, .mjs, .cjs, .py files
   const patterns = [
@@ -298,6 +328,7 @@ async function findCodeFiles(skillDir: string): Promise<CodeFile[]> {
           "**/fixtures/**",
           "**/examples/**",
           "**/.git/**",
+          ...userIgnores,
           "**/.cache/**",
           "**/.next/**",
           "**/.nuxt/**",

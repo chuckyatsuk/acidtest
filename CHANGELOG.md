@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`ignore.files` in `.acidtest.json` was never applied.** The README and
+  template config documented it and the config loader read it, but file
+  discovery ignored it, so excluded files were still scanned. Globs are now
+  honored, relative to the scanned directory; a pattern without a slash
+  matches at any depth.
+- **`.acidtest.json` was skipped when scanning a `SKILL.md` or manifest path**
+  (including every skill found by `scan-all`): the config was looked up next
+  to the file path instead of in its directory.
+- Dependencies: cleared all `npm audit` advisories (MCP SDK 1.32.2, glob 15).
+
 ## [2.0.1] - 2026-09-06
 
 ### Added
