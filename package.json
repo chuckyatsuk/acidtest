@@ -49,9 +49,9 @@
     "ajv-formats": "^3.0.1",
     "chalk": "^6.0.0",
     "cli-table3": "^0.6.5",
-    "glob": "^13.0.6",
+    "glob": "^15.0.3",
     "gray-matter": "^4.0.3",
-    "ora": "^9.3.0",
+    "ora": "^10.0.0",
     "typescript": "^5.3.3"
   },
   "devDependencies": {
