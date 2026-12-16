@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://acidtest.dev/schemas/pattern.schema.json",
+  "$id": "https://acidtest.currently.website/schemas/pattern.schema.json",
   "title": "AcidTest Pattern Schema",
   "description": "JSON Schema for AcidTest security pattern detection files",
   "type": "object",
