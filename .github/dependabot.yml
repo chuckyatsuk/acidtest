@@ -10,6 +10,12 @@ updates:
         dependency-type: development
       production-dependencies:
         dependency-type: production
+    # TypeScript 7 (the native Go compiler) drops the JS compiler API that
+    # src/layers/code.ts relies on: the AST layer silently finds nothing.
+    # Stay on 5.x until code.ts is ported.
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     open-pull-requests-limit: 5
     labels:
       - dependencies
